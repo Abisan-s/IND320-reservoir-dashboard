@@ -1,6 +1,6 @@
 # IND320 Reservoir Dashboard
 
-This repository contains my project work for the course IND320
+This repository contains my project work for the course IND320 for the fall semester 2026
 
 The project is developed through several parts and combines data collection, data processing, databases, analysis and visualization.
 
@@ -29,6 +29,13 @@ Extended the project with:
 - Cross-border electricity transfer visualizations
 
 ### Part 3
+Added weather and time series analysis using NVE and Open-Meteo data. 
+The project includes SPC precipitation outlier detection, 
+LOF temperature anomaly detection, STL decomposition and spectrogram analysis. 
+The Streamlit app was extended with interactive reservoir analysis and weather Analysis pages.
+
+### Part 4
+
 
 ## Streamlit application
 
