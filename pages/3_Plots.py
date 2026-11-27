@@ -1,195 +1,81 @@
-import streamlit as st
 import pandas as pd
-import matplotlib.pyplot as plt
+import plotly.graph_objects as go
 import requests
+import streamlit as st
 
 st.title("Reservoir plots")
+st.write("Select an area type, reservoir area, variable and time period.")
+
+PLOT_COLUMNS = ["fill_level", "capacity_TWh", "stored_energy_TWh",
+                "fill_level_previous_week", "change_in_fill_level"]
+COLUMN_NAMES = {  # Norwegian API column names -> English names
+    "dato_Id": "date", "omrType": "area_type", "omrnr": "area_number",
+    "iso_aar": "year", "iso_uke": "week", "fyllingsgrad": "fill_level",
+    "kapasitet_TWh": "capacity_TWh", "fylling_TWh": "stored_energy_TWh",
+    "neste_Publiseringsdato": "next_publication_date",
+    "fyllingsgrad_forrige_uke": "fill_level_previous_week",
+    "endring_fyllingsgrad": "change_in_fill_level",
+}
 
 
-#cache the data so the API is not called every time the page updates
 @st.cache_data
 def load_data():
-
+    """Loads reservoir data from NVE."""
     url = "https://biapi.nve.no/magasinstatistikk/api/Magasinstatistikk/HentOffentligData"
-
     response = requests.get(url, timeout=30)
     response.raise_for_status()
-
-    df = pd.DataFrame(response.json())
-
-    #norwegian column names => english
-    df = df.rename(columns={
-        "dato_Id": "date",
-        "omrType": "area_type",
-        "omrnr": "area_number",
-        "iso_aar": "year",
-        "iso_uke": "week",
-        "fyllingsgrad": "fill_level",
-        "kapasitet_TWh": "capacity_TWh",
-        "fylling_TWh": "stored_energy_TWh",
-        "neste_Publiseringsdato": "next_publication_date",
-        "fyllingsgrad_forrige_uke": "fill_level_previous_week",
-        "endring_fyllingsgrad": "change_in_fill_level"
-    })
-
-    #converting date column to datetime
+    df = pd.DataFrame(response.json()).rename(columns=COLUMN_NAMES)
     df["date"] = pd.to_datetime(df["date"])
-
-    #sorting by date
-    df = df.sort_values("date")
-
-    return df
+    return df.sort_values("date")
 
 
-df = load_data()
+def label(column):
+    return column.replace("_", " ").title()
 
 
-#numerical variables used in the plots
-plot_columns = [
-    "fill_level",
-    "capacity_TWh",
-    "stored_energy_TWh",
-    "fill_level_previous_week",
-    "change_in_fill_level"
-]
+try:
+    df = load_data()
+except requests.RequestException as error:
+    st.error(f"Could not download reservoir data: {error}")
+    st.stop()
 
+selected_type = st.radio("Select area type", ["NO", "EL", "VASS"], horizontal=True)
+type_data = df[df["area_type"] == selected_type]
+selected_area = st.selectbox("Select reservoir area", sorted(type_data["area_number"].unique()))
+area_data = type_data[type_data["area_number"] == selected_area].copy()
+selected_column = st.selectbox("Select variable", ["All columns"] + PLOT_COLUMNS)
 
-st.write(
-    "Select an area type, reservoir area, variable and time period."
-)
-
-
-#select the type of reservoir area
-selected_type = st.radio(
-    "Select area type",
-    ["NO", "EL", "VASS"],
-    horizontal=True
-)
-
-
-#only keep data belonging to the selected area type
-type_data = df[df["area_type"] == selected_type].copy()
-
-
-#find the available area numbers for the selected type
-areas = sorted(type_data["area_number"].unique())
-
-selected_area = st.selectbox(
-    "Select reservoir area",
-    areas
-)
-
-
-#keep only the selected area
-area_data = type_data[
-    type_data["area_number"] == selected_area
-].copy()
-
-
-#variable selection
-column_options = ["All columns"] + plot_columns
-
-selected_column = st.selectbox(
-    "Select variable",
-    column_options
-)
-
-
-#convert dates into year and month values
+# month range selector
 area_data["month"] = area_data["date"].dt.to_period("M")
+month_labels = [str(month) for month in sorted(area_data["month"].unique())]
+selected_months = st.select_slider("Select month range", options=month_labels,
+                                   value=(month_labels[0], month_labels[-1]))
+start_month, end_month = (pd.Period(month, freq="M") for month in selected_months)
+filtered_data = area_data[area_data["month"].between(start_month, end_month)]
 
-months = sorted(area_data["month"].unique())
+if filtered_data.empty:
+    st.warning("No data is available for the selected period.")
+    st.stop()
 
-month_labels = [str(month) for month in months]
-
-
-#default is the first available month
-selected_months = st.select_slider(
-    "Select month range",
-    options=month_labels,
-    value=(month_labels[0], month_labels[0])
-)
-
-
-#convert selected values back to periods
-start_month = pd.Period(selected_months[0], freq="M")
-end_month = pd.Period(selected_months[1], freq="M")
-
-
-#filter data according to the selected period
-filtered_data = area_data[
-    (area_data["month"] >= start_month) &
-    (area_data["month"] <= end_month)
-].copy()
-
-
-#this part is creating the plot
-fig, ax = plt.subplots(figsize=(12, 6))
-
+fig = go.Figure()
+area_label = f"{selected_type} area {selected_area}"
 
 if selected_column == "All columns":
-
-    normalized_data = filtered_data[plot_columns].copy()
-
-    columns_to_plot = []
-
-    # normalize variables between 0 and 1
-    for column in plot_columns:
-
-        minimum = normalized_data[column].min()
-        maximum = normalized_data[column].max()
-
-        # only include variables that change in this period
-        if maximum != minimum:
-
-            normalized_data[column] = (
-                normalized_data[column] - minimum
-            ) / (
-                maximum - minimum
-            )
-
-            columns_to_plot.append(column)
-
-
-    for column in columns_to_plot:
-
-        ax.plot(
-            filtered_data["date"],
-            normalized_data[column],
-            label=column.replace("_", " ").title()
-        )
-
-
-    ax.set_title(
-        f"Normalized Reservoir Variables - "
-        f"{selected_type} Area {selected_area}"
-    )
-
-    ax.set_ylabel("Normalized value (0-1)")
-    ax.set_ylim(0, 1.05)
-    ax.legend()
-
-
+    # min-max normalise each variable, skipping those that are missing or never change
+    for column in PLOT_COLUMNS:
+        values = filtered_data[column]
+        minimum, maximum = values.min(), values.max()
+        if pd.notna(minimum) and pd.notna(maximum) and maximum != minimum:
+            fig.add_trace(go.Scatter(x=filtered_data["date"], y=(values - minimum) / (maximum - minimum),
+                                     mode="lines", name=label(column)))
+    fig.update_layout(title=f"Normalized reservoir variables - {area_label}",
+                      yaxis_title="Normalized value (0-1)")
+    fig.update_yaxes(range=[0, 1.05])
 else:
+    fig.add_trace(go.Scatter(x=filtered_data["date"], y=filtered_data[selected_column],
+                             mode="lines", name=label(selected_column)))
+    fig.update_layout(title=f"{label(selected_column)} - {area_label}", yaxis_title=label(selected_column))
 
-    ax.plot(
-        filtered_data["date"],
-        filtered_data[selected_column]
-    )
-
-    ax.set_title(
-        f"{selected_column.replace('_', ' ').title()} - "
-        f"{selected_type} Area {selected_area}"
-    )
-
-    ax.set_ylabel(
-        selected_column.replace("_", " ").title()
-    )
-
-
-ax.set_xlabel("Date")
-ax.grid(True)
-
-fig.autofmt_xdate()
-
-st.pyplot(fig)
+fig.update_layout(xaxis_title="Date", hovermode="x unified", height=550)
+st.plotly_chart(fig, use_container_width=True)
+st.caption(f"Showing data from {selected_months[0]} to {selected_months[1]}.")

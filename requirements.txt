@@ -15,3 +15,6 @@ shapely
 scipy
 scikit-learn
 statsmodels 
+river==0.22.0
+plotly
+pyarrow
